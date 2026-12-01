@@ -1,0 +1,128 @@
+import os
+
+from course_import import (
+    normalize_name,
+    resolve_language,
+    resolve_course,
+    plan_import,
+    apply_import,
+)
+
+CID_C = "69958efb8cd6c24194741719"   # C-Values / DFS2
+CID_A = "69999fdfe8021e540b7ad59b"   # A-Church Planting / CPT
+
+
+def test_normalize_strips_parenthetical_and_lowercases():
+    assert normalize_name("Georgian (Georgia)") == "georgian"
+    assert normalize_name("  Slovinian ( Slovinia) ") == "slovinian"
+
+
+def test_resolve_language_known_and_variants():
+    assert resolve_language("Azerbaijani") == "az"
+    assert resolve_language("Georgian (Georgia)") == "ka"
+    assert resolve_language("Slovinian ( Slovinia)") == "sl"  # misspelling alias
+    assert resolve_language("Persian") == "fa"
+
+
+def test_resolve_language_unknown():
+    assert resolve_language("Klingon") is None
+
+
+def test_resolve_course_by_folder_name():
+    assert resolve_course("C-Values and Spiritual Disciplines-S2", "anything.mp4") == CID_C
+
+
+def test_resolve_course_by_filename_prefix_fallback():
+    # Unknown folder name, but filename prefix identifies the course.
+    assert resolve_course("Some Random Folder", "DFS2S1-A - Week 1.mp4") == CID_C
+    assert resolve_course("x", "CPT01_Introduction.mp4") == CID_A
+
+
+def test_resolve_course_unknown():
+    assert resolve_course("Mystery", "random_video.mp4") is None
+
+
+def _tree(tmp_path, lang, course, filename, text="v"):
+    d = tmp_path / lang / course
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / filename
+    f.write_text(text)
+    return f
+
+
+def test_plan_builds_flat_destination(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    _tree(tmp_path / "src", "Azerbaijani", "C-Values and Spiritual Disciplines-S2", "DFS2S1-A.mp4")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert len(plan) == 1
+    it = plan[0]
+    assert it.status == "move"
+    assert it.dst == os.path.join(str(dest), CID_C, "az", "DFS2S1-A.mp4")
+
+
+def test_plan_flattens_nested_subfolder(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    sub = tmp_path / "src" / "Greek" / "B-Fundamental Teachings of Christ-S1" / "Step 1 - Intro"
+    sub.mkdir(parents=True)
+    (sub / "DFS1S1 - Intro.mp4").write_text("v")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert len(plan) == 1
+    assert plan[0].status == "move"
+    assert plan[0].dst.endswith(os.path.join("el", "DFS1S1 - Intro.mp4"))
+
+
+def test_plan_marks_unknown_language(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    _tree(tmp_path / "src", "Klingon", "C-Values and Spiritual Disciplines-S2", "DFS2S1.mp4")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert plan[0].status == "skip"
+    assert plan[0].reason == "unknown-language"
+
+
+def test_plan_marks_unknown_course(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    _tree(tmp_path / "src", "Greek", "Mystery Course", "random.mp4")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert plan[0].status == "skip"
+    assert plan[0].reason == "unknown-course"
+
+
+def test_plan_marks_dest_exists(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    # Pre-create the destination file.
+    existing = dest / CID_C / "az"
+    existing.mkdir(parents=True)
+    (existing / "DFS2S1-A.mp4").write_text("already")
+    _tree(tmp_path / "src", "Azerbaijani", "C-Values and Spiritual Disciplines-S2", "DFS2S1-A.mp4")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert plan[0].status == "skip"
+    assert plan[0].reason == "dest-exists"
+
+
+def test_plan_ignores_non_video(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    _tree(tmp_path / "src", "Greek", "C-Values and Spiritual Disciplines-S2", "notes.txt")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert plan == []
+
+
+def test_apply_moves_and_creates_dirs(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    src = _tree(tmp_path / "src", "Azerbaijani", "C-Values and Spiritual Disciplines-S2", "DFS2S1-A.mp4", text="data")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    result = apply_import(plan)
+    moved_dst = os.path.join(str(dest), CID_C, "az", "DFS2S1-A.mp4")
+    assert (os.path.normcase(str(src)), os.path.normcase(moved_dst)) or result["moved"]
+    assert os.path.isfile(moved_dst)
+    assert open(moved_dst).read() == "data"
+    assert not src.exists()
+    assert len(result["moved"]) == 1 and result["errors"] == []
+
+
+def test_apply_skips_non_move_items(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    _tree(tmp_path / "src", "Klingon", "C-Values and Spiritual Disciplines-S2", "DFS2S1.mp4")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    result = apply_import(plan)
+    assert result["moved"] == []
+    assert len(result["skipped"]) == 1
