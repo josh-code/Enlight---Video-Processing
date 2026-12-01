@@ -112,7 +112,7 @@ def test_apply_moves_and_creates_dirs(tmp_path):
     plan = plan_import(str(tmp_path / "src"), str(dest))
     result = apply_import(plan)
     moved_dst = os.path.join(str(dest), CID_C, "az", "DFS2S1-A.mp4")
-    assert (os.path.normcase(str(src)), os.path.normcase(moved_dst)) or result["moved"]
+    assert (str(src), moved_dst) in result["moved"]
     assert os.path.isfile(moved_dst)
     assert open(moved_dst).read() == "data"
     assert not src.exists()
@@ -126,3 +126,30 @@ def test_apply_skips_non_move_items(tmp_path):
     result = apply_import(plan)
     assert result["moved"] == []
     assert len(result["skipped"]) == 1
+
+
+def test_plan_marks_dup_in_batch(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    # Same language/course/filename reached via two different subfolders -> same dst.
+    base = tmp_path / "src" / "Greek" / "C-Values and Spiritual Disciplines-S2"
+    (base / "Part1").mkdir(parents=True)
+    (base / "Part2").mkdir(parents=True)
+    (base / "Part1" / "DFS2S1-A.mp4").write_text("a")
+    (base / "Part2" / "DFS2S1-A.mp4").write_text("b")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    statuses = sorted(it.status for it in plan)
+    assert statuses == ["move", "skip"]
+    skip = [it for it in plan if it.status == "skip"][0]
+    assert skip.reason == "dup-in-batch"
+
+
+def test_plan_marks_unexpected_layout(tmp_path):
+    dest = tmp_path / "root"; dest.mkdir()
+    # Video directly under a language folder (only 2 parts: lang/file) -> too shallow.
+    d = tmp_path / "src" / "Greek"
+    d.mkdir(parents=True)
+    (d / "DFS2S1-A.mp4").write_text("v")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert len(plan) == 1
+    assert plan[0].status == "skip"
+    assert plan[0].reason == "unexpected-layout"
