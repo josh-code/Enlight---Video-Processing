@@ -50,6 +50,7 @@ from folder_builder import ensure_folder_structure
 from bulk_rename import plan_renames, apply_renames
 from update_languages import load_existing, merge_languages, save_config
 from failed_retry import find_failed_videos, restore_failed_video
+from course_import import plan_import as plan_course_import, apply_import as apply_course_import
 from hls_output import has_required_qualities, auto_output_dirname
 from course_ids import COURSE_IDS
 
@@ -743,6 +744,7 @@ class RetroHlsApp:
 
         # Auto / Folder mode
         self.auto_root = ""
+        self.import_source = r"C:\Users\BLUEH\Downloads\LanguagesToUpload"
         self.auto_is_running = False
         self.auto_stop_flag = False
         self.auto_tracking_csv = None
@@ -1117,6 +1119,18 @@ class RetroHlsApp:
         tk.Button(srow, text="Create Folder Structure", command=self.on_auto_build_structure, font=FONT_SMALL, bg=RETRO_BG, fg=RETRO_ACCENT).pack(side="left")
         tk.Label(srow, text="(makes <courseId>/<langCode> folders for ALL languages in transcription_config)", fg=RETRO_MUTED, bg=RETRO_PANEL, font=FONT_SMALL).pack(side="left", padx=8)
 
+        irow = tk.Frame(parent, bg=RETRO_PANEL); irow.pack(fill="x", padx=10, pady=(6, 2))
+        tk.Label(irow, text="IMPORT DOWNLOADED COURSES", fg=RETRO_ACCENT, bg=RETRO_PANEL, font=FONT_SMALL).pack(anchor="w")
+        irow2 = tk.Frame(parent, bg=RETRO_PANEL); irow2.pack(fill="x", padx=10, pady=2)
+        tk.Button(irow2, text="Choose Source Folder", command=self.on_import_choose_source, font=FONT_SMALL, bg=RETRO_BG, fg=RETRO_FG).pack(side="left")
+        self.import_source_label = tk.Label(irow2, text=self.import_source or "(none)", fg=RETRO_ACCENT, bg=RETRO_PANEL, font=FONT_SMALL, wraplength=320, justify="left")
+        self.import_source_label.pack(side="left", padx=8)
+        irow3 = tk.Frame(parent, bg=RETRO_PANEL); irow3.pack(fill="x", padx=10, pady=(0, 4))
+        tk.Button(irow3, text="Import to Structure", command=self.on_import_run, font=FONT_SMALL, bg=RETRO_BG, fg=RETRO_ACCENT).pack(side="left")
+        self.import_count_label = tk.Label(irow3, text="", fg=RETRO_MUTED, bg=RETRO_PANEL, font=FONT_SMALL)
+        self.import_count_label.pack(side="left", padx=8)
+        tk.Label(parent, text="(moves <source>/<Language>/<Course>/video into <root>/<courseId>/<langCode>/)", fg=RETRO_MUTED, bg=RETRO_PANEL, font=FONT_SMALL, wraplength=420, justify="left").pack(anchor="w", padx=10)
+
         erow = tk.Frame(parent, bg=RETRO_PANEL); erow.pack(fill="x", padx=10, pady=2)
         tk.Label(erow, text="Encoder:", fg=RETRO_FG, bg=RETRO_PANEL, font=FONT_SMALL).pack(side="left")
         ttk.Combobox(erow, textvariable=self.encoder_var, values=list(self.encoder_display.values()), state="readonly", width=22).pack(side="left", padx=6)
@@ -1173,6 +1187,73 @@ class RetroHlsApp:
             f"Created: {len(created)}\n"
             f"Already present: {len(existing)}\n\n"
             f"Courses: {len(COURSE_IDS)} | Languages: {lang_note}",
+        )
+
+    def _refresh_import_count(self):
+        n = 0
+        src = self.import_source
+        if src and os.path.isdir(src):
+            from auto_scanner import VIDEO_EXTENSIONS as _VX
+            for p in Path(src).rglob("*"):
+                if p.is_file() and p.suffix.lower() in _VX:
+                    n += 1
+        if hasattr(self, "import_count_label"):
+            self.import_count_label.config(text=f"{n} video(s) in source")
+
+    def on_import_choose_source(self):
+        if self.is_running or self.auto_is_running:
+            messagebox.showinfo("Busy", "A render or auto run is in progress.")
+            return
+        folder = filedialog.askdirectory(title="Select downloaded-courses source folder", initialdir=self.import_source or os.getcwd())
+        if folder:
+            self.import_source = folder
+            self.import_source_label.config(text=folder)
+            self._save_s3_config()
+            self._refresh_import_count()
+
+    def on_import_run(self):
+        if self.is_running or self.auto_is_running:
+            messagebox.showinfo("Busy", "A render or auto run is in progress.")
+            return
+        if not self.auto_root or not os.path.isdir(self.auto_root):
+            messagebox.showwarning("No destination", "Choose a valid Root Folder (destination) first.")
+            return
+        if not self.import_source or not os.path.isdir(self.import_source):
+            messagebox.showwarning("No source", "Choose a valid source folder first.")
+            return
+        plan = plan_course_import(self.import_source, self.auto_root)
+        to_move = [it for it in plan if it.status == "move"]
+        skipped = [it for it in plan if it.status != "move"]
+        if not to_move:
+            reasons = {}
+            for it in skipped:
+                reasons[it.reason] = reasons.get(it.reason, 0) + 1
+            detail = ", ".join(f"{k} x{v}" for k, v in reasons.items()) or "nothing found"
+            messagebox.showinfo("Import", f"No videos to move.\nSkipped: {detail}")
+            return
+        reasons = {}
+        for it in skipped:
+            reasons[it.reason] = reasons.get(it.reason, 0) + 1
+        skip_detail = ", ".join(f"{k} x{v}" for k, v in reasons.items()) or "none"
+        if not messagebox.askyesno(
+            "Confirm Import",
+            f"Move {len(to_move)} video(s) into:\n{self.auto_root}\n\n"
+            f"Skipped: {len(skipped)} ({skip_detail}).\n\nProceed?",
+        ):
+            return
+        result = apply_course_import(plan)
+        self._log(
+            f"[IMPORT] {len(result['moved'])} moved, {len(result['skipped'])} skipped, "
+            f"{len(result['errors'])} error(s). Source: {self.import_source}"
+        )
+        if reasons:
+            self._log(f"[IMPORT] Skip reasons: {skip_detail}", is_error=True)
+        for src, msg in result["errors"]:
+            self._log(f"[IMPORT] ERROR {os.path.basename(src)}: {msg}", is_error=True)
+        self._refresh_import_count()
+        messagebox.showinfo(
+            "Import",
+            f"Moved: {len(result['moved'])}\nSkipped: {len(result['skipped'])}\nErrors: {len(result['errors'])}",
         )
 
     def _set_auto_status(self, text: str):
@@ -1784,6 +1865,8 @@ class RetroHlsApp:
                 self.s3_delete_local.set(data["delete_local_after_upload"])
             if data.get("auto_root") is not None:
                 self.auto_root = data["auto_root"]
+            if data.get("import_source") is not None:
+                self.import_source = data["import_source"]
         except (json.JSONDecodeError, OSError):
             pass
 
@@ -1795,6 +1878,7 @@ class RetroHlsApp:
                 "language": self._get_s3_language_code(),
                 "delete_local_after_upload": self.s3_delete_local.get(),
                 "auto_root": getattr(self, "auto_root", ""),
+                "import_source": getattr(self, "import_source", ""),
             }
             with open(S3_CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
