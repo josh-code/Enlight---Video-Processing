@@ -1129,7 +1129,7 @@ class RetroHlsApp:
         tk.Button(irow3, text="Import to Structure", command=self.on_import_run, font=FONT_SMALL, bg=RETRO_BG, fg=RETRO_ACCENT).pack(side="left")
         self.import_count_label = tk.Label(irow3, text="", fg=RETRO_MUTED, bg=RETRO_PANEL, font=FONT_SMALL)
         self.import_count_label.pack(side="left", padx=8)
-        tk.Label(parent, text="(moves <source>/<Language>/<Course>/video into <root>/<courseId>/<langCode>/)", fg=RETRO_MUTED, bg=RETRO_PANEL, font=FONT_SMALL, wraplength=420, justify="left").pack(anchor="w", padx=10)
+        tk.Label(parent, text="(moves <source>/<Language>/<Course>/video OR <source>/<Language>/video into <root>/<courseId>/<langCode>/; loose videos are routed to a course by filename prefix)", fg=RETRO_MUTED, bg=RETRO_PANEL, font=FONT_SMALL, wraplength=420, justify="left").pack(anchor="w", padx=10)
 
         erow = tk.Frame(parent, bg=RETRO_PANEL); erow.pack(fill="x", padx=10, pady=2)
         tk.Label(erow, text="Encoder:", fg=RETRO_FG, bg=RETRO_PANEL, font=FONT_SMALL).pack(side="left")

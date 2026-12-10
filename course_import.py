@@ -1,11 +1,15 @@
 """Move downloaded course videos into the Auto/Folder upload structure.
 
-Source layout:  <source>/<LanguageName>/<CourseName>/[<subfolder>/]*.video
+Source layouts (both supported):
+  structured:  <source>/<LanguageName>/<CourseName>/[<subfolder>/]*.video
+  loose:       <source>/<LanguageName>/*.video        (no course folder)
 Target layout:  <dest_root>/<courseId>/<langCode>/<video>   (flat)
 
 Pure stdlib (no GUI / optional deps), mirroring auto_scanner.py. Language names
-map to ISO codes; course folders (or the video filename prefix) map to fixed
-courseIds. Unknown language/course are skipped, never guessed.
+map to ISO codes. The courseId comes from the course folder name when present,
+otherwise from the video filename prefix (CPT/DFS1..DFS5) — so a video dropped
+directly in a language folder is still routed to the right course by its name.
+Unknown language/course are skipped, never guessed.
 """
 import os
 import re
@@ -101,12 +105,15 @@ def plan_import(source_root: str, dest_root: str) -> List[ImportItem]:
         if not p.is_file() or p.suffix.lower() not in VIDEO_EXTENSIONS:
             continue
         rel = p.relative_to(src_path)
-        if len(rel.parts) < 3:
-            # Need at least <lang>/<course>/file; shallower is unstructured.
+        if len(rel.parts) < 2:
+            # No language folder (video loose in the source root) -> can't place it.
             plan.append(ImportItem(str(p), "", "skip", "unexpected-layout"))
             continue
         language_folder = rel.parts[0]
-        course_folder = rel.parts[1]
+        # Two supported layouts:
+        #   <lang>/<course>/[subfolder/]file  -> course from the folder name (prefix fallback)
+        #   <lang>/file                        -> loose video, course from the filename prefix only
+        course_folder = rel.parts[1] if len(rel.parts) >= 3 else ""
         lang = resolve_language(language_folder)
         if not lang:
             plan.append(ImportItem(str(p), "", "skip", "unknown-language"))

@@ -145,11 +145,35 @@ def test_plan_marks_dup_in_batch(tmp_path):
 
 def test_plan_marks_unexpected_layout(tmp_path):
     dest = tmp_path / "root"; dest.mkdir()
-    # Video directly under a language folder (only 2 parts: lang/file) -> too shallow.
+    # Video loose in the source root (1 part: file) -> no language folder at all.
+    src = tmp_path / "src"; src.mkdir()
+    (src / "DFS2S1-A.mp4").write_text("v")
+    plan = plan_import(str(src), str(dest))
+    assert len(plan) == 1
+    assert plan[0].status == "skip"
+    assert plan[0].reason == "unexpected-layout"
+
+
+def test_plan_loose_video_in_language_uses_filename_prefix(tmp_path):
+    # NEW layout: video directly in the language folder, no course subfolder.
+    # Course is resolved from the filename prefix (DFS2 -> C/CID_C).
+    dest = tmp_path / "root"; dest.mkdir()
     d = tmp_path / "src" / "Greek"
     d.mkdir(parents=True)
     (d / "DFS2S1-A.mp4").write_text("v")
     plan = plan_import(str(tmp_path / "src"), str(dest))
     assert len(plan) == 1
+    assert plan[0].status == "move"
+    assert plan[0].dst == os.path.join(str(dest), CID_C, "el", "DFS2S1-A.mp4")
+
+
+def test_plan_loose_video_unknown_prefix_skips(tmp_path):
+    # Loose video whose filename prefix is not a known course -> unknown-course.
+    dest = tmp_path / "root"; dest.mkdir()
+    d = tmp_path / "src" / "Greek"
+    d.mkdir(parents=True)
+    (d / "random_clip.mp4").write_text("v")
+    plan = plan_import(str(tmp_path / "src"), str(dest))
+    assert len(plan) == 1
     assert plan[0].status == "skip"
-    assert plan[0].reason == "unexpected-layout"
+    assert plan[0].reason == "unknown-course"
